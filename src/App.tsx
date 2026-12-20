@@ -35,6 +35,8 @@ export default function App() {
   const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState("");
+  const [premiumExpiry, setPremiumExpiry] = useState<string | null>(null);
+  const [premiumUntil, setPremiumUntil] = useState<string | null>(null);
 
   // 1. Dodajmy wyciąganie parametrów z URL
   const params = new URLSearchParams(window.location.search);
@@ -74,6 +76,15 @@ export default function App() {
   const [isPremiumModalOpen, setIsPremiumModalOpen] = useState(false);
   const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false);
   const [showCharts, setShowCharts] = useState(false);
+
+  const checkPremiumStatus = async () => {
+    const { data } = await supabase
+      .from("profiles")
+      .select("is_premium")
+      .eq("id", session.user.id)
+      .single();
+    return data?.is_premium;
+  };
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,10 +149,14 @@ export default function App() {
     // 2. Pobieramy profil i status Premium
     const { data: profile } = await supabase
       .from("profiles")
-      .select("is_premium")
+      .select("is_premium, premium_until") // Dodaj premium_until
       .match({ id: userId }) // Czasem .match działa stabilniej niż .eq
       .single();
-    if (profile) setIsPremium(profile.is_premium);
+    if (profile) {
+      setIsPremium(profile.is_premium);
+
+      setPremiumExpiry(profile.premium_until);
+    }
 
     // 3. Pobieramy resztę danych (expenses, incomes, categories)
     const { data: expenses } = await supabase
@@ -342,6 +357,30 @@ export default function App() {
   const totalIncome = filteredIncomes.reduce((sum, i) => sum + i.amount, 0);
   const balance = totalIncome - totalExpenses;
 
+  // Obliczanie dni do końca (zakładając, że premium_until to string ISO z bazy)
+  const daysUntilExpiry =
+    allWallets && session && premiumExpiry
+      ? (() => {
+          const expiryDate = new Date(premiumExpiry);
+          const today = new Date();
+          const diffTime = expiryDate.getTime() - today.getTime();
+          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          return diffDays;
+        })()
+      : null;
+
+  // Logika obliczania dni (wstaw to przed 'return')
+  const getDaysLeft = () => {
+    if (!premiumUntil) return null;
+    const expiry = new Date(premiumUntil);
+    const now = new Date();
+    const diffTime = expiry.getTime() - now.getTime();
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    return diffDays;
+  };
+
+  const daysLeft = getDaysLeft();
+
   if (loading) return <LoadingSpinner />;
   if (!session) return <Auth initialMode={initialMode} />;
 
@@ -463,6 +502,23 @@ export default function App() {
           Wyloguj
         </button>
       </div>
+
+      {/* --- TU WKLEJ Pasek Premium --- */}
+      {isPremium && daysLeft !== null && daysLeft <= 3 && (
+        <div className="max-w-6xl mx-auto mb-6 bg-yellow-100 border border-yellow-200 text-yellow-800 p-4 rounded-2xl font-bold flex justify-between items-center shadow-sm">
+          <span>
+            🚀 Twoje Premium wygasa za{" "}
+            {daysLeft > 0 ? daysLeft : "mniej niż dzień"}!
+          </span>
+          <button
+            onClick={() => setIsPackageModalOpen(true)}
+            className="bg-yellow-500 text-white px-4 py-2 rounded-xl hover:bg-yellow-600 transition"
+          >
+            Odnów teraz
+          </button>
+        </div>
+      )}
+      {/* ------------------------------- */}
 
       <button
         onClick={() => setIsTransactionModalOpen(true)}
